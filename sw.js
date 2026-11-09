@@ -8,7 +8,7 @@
    バージョンを上げたら、必ず新しい内容を取り直すこと。
    ブラウザのHTTPキャッシュから古いファイルを拾わないよう cache:'reload' を使う。
 */
-const CACHE = 'kakeibo-v11.4';
+const CACHE = 'kakeibo-v11.5';
 const REVALIDATE_TIMEOUT = 3000;   // 裏で更新を待つ上限(ms)
 const ASSETS = [
   './',
@@ -38,7 +38,8 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()
-      .then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      // 同じ配信元の他アプリ（筋トレなど）のキャッシュには触らない。消すのは自分の古い版だけ
+      .then(ks => Promise.all(ks.filter(k => k.startsWith('kakeibo-') && k !== CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
