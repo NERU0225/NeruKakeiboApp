@@ -54,6 +54,16 @@
   .kb-row .edit{background:var(--bg);border:none;border-radius:7px;color:var(--sub);font-size:12px;padding:6px 11px;cursor:pointer}
   .kb-row .edit.del{color:var(--red)}
   .kb-io{display:flex;gap:10px;margin-top:10px}
+  .imp-from{display:block;margin:10px auto 0;font-size:13px}
+  .imp-row{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line);cursor:pointer}
+  .imp-row:first-child{border-top:none}
+  .imp-row.dis{cursor:default;opacity:.5}
+  .imp-row .exp-check{pointer-events:none}
+  .imp-row .imp-nm{font-size:15px}
+  .imp-row .imp-sub{font-size:12px;color:var(--sub);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .imp-row .imp-note{font-size:11px;color:var(--sub);white-space:nowrap}
+  #impSrcField label{width:5.4em}
+  #impList{max-height:46vh;overflow-y:auto}
   .kb-io .btn{flex:1;padding:12px}
   #kbRecvTargetField label{width:5.4em}
   .eye.off{color:#fff;background:var(--blue);border-color:var(--blue)}
@@ -713,6 +723,7 @@
         <p class="hint" style="margin-bottom:12px">現金・銀行口座・電子マネーなど、お金がある場所を登録します。支払いにも収入にも使えます。</p>
         <div id="moneyList"></div>
         <button class="addcat" id="addMoney">＋ 追加</button>
+        <button type="button" class="link imp-from" data-imp="money" hidden>他の家計簿から取り込む</button>
         <div id="icView"></div>
       </div>
 
@@ -721,6 +732,7 @@
         <p class="hint" style="margin-bottom:12px">クレジットカードなど、使った分が後から口座で引き落とされるものです。残高は持ちません。</p>
         <div id="mmList"></div>
         <button class="addcat" id="addMethod">＋ 追加</button>
+        <button type="button" class="link imp-from" data-imp="card" hidden>他の家計簿から取り込む</button>
         <div id="billView"></div>
       </div>
 
@@ -728,6 +740,7 @@
         <p class="card-title">テンプレート</p>
         <p class="hint" style="margin-bottom:12px">よく買う組み合わせを登録しておくと、入力画面の「テンプレから入力」で呼び出せます。登録は入力画面の「テンプレとして保存」から。</p>
         <div id="tplList"></div>
+        <button type="button" class="link imp-from" data-imp="tpl" hidden>他の家計簿から取り込む</button>
       </div>
 
       <div class="card" id="setFixedCard" hidden>
@@ -980,6 +993,20 @@
   <div class="actions"><button type="button" class="btn btn-sub" id="kbSendCancel">やめる</button></div>
 </div>
 
+<div class="sheet" id="impSheet" role="dialog" aria-modal="true" aria-label="他の家計簿から取り込む">
+  <div class="grab"></div>
+  <h3 id="impTitle">取り込む</h3>
+  <div class="field" id="impSrcField" style="border:none;padding:0 0 8px">
+    <label for="impSrc">取り込み元</label><select id="impSrc"></select>
+  </div>
+  <div id="impList"></div>
+  <p class="hint" id="impHint" style="margin-top:10px;line-height:1.6"></p>
+  <div class="actions">
+    <button type="button" class="btn btn-sub" id="impCancel">やめる</button>
+    <button type="button" class="btn btn-primary" id="impOk">取り込む</button>
+  </div>
+</div>
+
 <div class="sheet" id="kbDoneSheet" role="dialog" aria-modal="true" aria-label="統合しました">
   <div class="grab"></div>
   <h3 id="kbDoneTitle">統合しました</h3>
@@ -1173,7 +1200,7 @@
 
 <script>
 /* ============ 定数 ============ */
-const APP_VERSION='v11.5';
+const APP_VERSION='v11.6';
 /* バージョン履歴（新しい順）。改修のたびに先頭へ1行足す */
 /* バージョン履歴
    整数版（実際に導入した版）を見出しに、その版に入った小数版を items に並べる。
@@ -1182,6 +1209,7 @@ const APP_VERSION='v11.5';
    「導入するのでバージョンアップして」と言われたら、新しい整数版に切り替える。 */
 const CHANGELOG=[
   {ver:'v12', released:'', items:[
+    ['v11.6','お金の置き場所・カード・テンプレを、他の家計簿から取り込めるように'],
     ['v11.5','同じ配信元に置いた他のアプリ（筋トレ）のキャッシュを消さないように'],
     ['v11.4','統合したあと、そのまま共有フォルダへ保存できるように'],
     ['v11.3','家計簿を AirDrop などで送って、受け取れるように（新しい家計簿・統合・上書き）'],
@@ -2859,6 +2887,7 @@ function renderTemplates(){
     meta.templates=ids.map(id=>a.find(t=>String(t.id)===id)).filter(Boolean);
     await saveMeta();renderTemplates();
   });
+  syncImpBtns();
 }
 $('tplList').onclick=async e=>{
   const ed=e.target.closest('[data-tpled]');
@@ -3374,6 +3403,7 @@ function renderMoney(){
     await saveMeta();renderMoney();
   });
   renderIC();
+  syncImpBtns();
 }
 $('moneyList').onclick=e=>{
   const ed=e.target.closest('[data-ed]');
@@ -3393,6 +3423,7 @@ function renderMethods(){
     await saveMeta();renderMethods();
   });
   renderBills();
+  syncImpBtns();
 }
 $('mmList').onclick=e=>{
   const ed=e.target.closest('[data-ed]');
@@ -4787,6 +4818,133 @@ $('kbRecvOk').onclick=async()=>{
   $('kbDoneText').textContent=parts.length?parts.join('・'):'変更はありませんでした';
   open($('kbDoneSheet'));
 };
+
+/* ============ 他の家計簿から取り込む（v11.6〜） ============
+   お金の置き場所・カード・テンプレを、別の家計簿から今の家計簿へコピーする。
+   コピーした後はそれぞれ別物（片方を直しても、もう片方は変わらない）。
+   ・同じ名前が今の家計簿にあるものは取り込まない（今あるものを残す）
+   ・お金：名前と種類だけ。残高の調整額は引き継がない（残高はこの家計簿の記録から計算するため）
+   ・カード：引落し口座が今の家計簿に無ければ空にする
+   ・テンプレ：使っているカテゴリ・支払い方法が無ければ一緒に足す */
+const IMP_LABEL={money:'お金の置き場所',card:'カード',tpl:'テンプレ'};
+let impKind=null, impSrcMeta=null;
+const impPicked=new Set();
+function syncImpBtns(){
+  document.querySelectorAll('.imp-from').forEach(b=>b.hidden=kbs.list.length<2);
+}
+const moneyOnly=m=>{const {adjust,...r}=clone(m);return r};
+/* 今の家計簿にある支払い方法の名前（お金とカードで名前は共通の空間） */
+const usedMethodNames=()=>new Set([...moneyList(),...cardList()].map(m=>m.name));
+/* 取り込み元の一覧と、今の家計簿に同じ名前があるか */
+function impItems(){
+  const sm=(impSrcMeta&&impSrcMeta.methods)||{};
+  if(impKind==='money'){const has=usedMethodNames();
+    return (sm.money||[]).map(m=>({key:m.name,name:m.name,sub:KIND[m.kind]||'',dup:has.has(m.name),src:m}))}
+  if(impKind==='card'){const has=usedMethodNames();
+    return (sm.card||[]).map(m=>({key:m.name,name:m.name,
+      sub:[m.closingDay?`締め ${m.closingDay}日・引落し 翌月${m.payDay}日`:'',m.payFrom?`${m.payFrom}から`:''].filter(Boolean).join('・'),
+      dup:has.has(m.name),src:m}))}
+  const has=new Set(tplList().map(t=>t.name));
+  return ((impSrcMeta&&impSrcMeta.templates)||[]).map(t=>({key:String(t.id),name:t.name,
+    sub:(t.type==='income'?'収入・':'')+tplSubText(t),dup:has.has(t.name),src:t}));
+}
+async function openImport(kind){
+  impKind=kind;
+  const others=kbs.list.filter(b=>b.id!==kbId);
+  if(!others.length)return;
+  $('impTitle').textContent=`${IMP_LABEL[kind]}を取り込む`;
+  $('impSrc').innerHTML=others.map(b=>`<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('');
+  $('impHint').textContent=kind==='money'
+    ? '名前と種類だけを取り込みます。残高は引き継がないので、取り込んだ後にこの家計簿で「残高を合わせる」をしてください。'
+    : kind==='card'
+    ? '締め日・引落し日も取り込みます。引落し口座がこの家計簿に無いときは、空のまま取り込みます。先に「お金」で口座を取り込んでおくと、引落し口座も引き継げます。'
+    : 'テンプレで使っているカテゴリや支払い方法がこの家計簿に無いときは、一緒に追加します。';
+  await loadImpSrc();
+  open($('impSheet'));
+}
+async function loadImpSrc(){
+  impSrcMeta=await store.get(kbPrefix($('impSrc').value)+'meta')||{};
+  impPicked.clear();
+  impItems().forEach(it=>{if(!it.dup)impPicked.add(it.key)});   // 取り込めるものは最初から全部選んでおく
+  drawImp();
+}
+function drawImp(){
+  const items=impItems();
+  $('impList').innerHTML=items.length?items.map(it=>{
+    const on=!it.dup&&impPicked.has(it.key);
+    return `<div class="imp-row${it.dup?' dis':''}" data-impk="${esc(it.key)}" role="checkbox" aria-checked="${on}" aria-disabled="${it.dup}">
+      <span class="exp-check" aria-checked="${on}">${on?'✓':''}</span>
+      <div style="flex:1;min-width:0">
+        <div class="imp-nm">${esc(it.name)}</div>
+        ${it.sub&&it.sub!==it.name?`<div class="imp-sub">${esc(it.sub)}</div>`:''}
+      </div>
+      ${it.dup?'<span class="imp-note">同じ名前あり</span>':''}
+    </div>`}).join('')
+    :`<p class="empty">この家計簿には${IMP_LABEL[impKind]}がありません</p>`;
+  const n=items.filter(it=>!it.dup&&impPicked.has(it.key)).length;
+  $('impOk').textContent=n?`${n}件を取り込む`:'取り込む';
+  $('impOk').disabled=!n;
+}
+document.querySelectorAll('.imp-from').forEach(b=>b.onclick=()=>openImport(b.dataset.imp));
+$('impSrc').onchange=loadImpSrc;
+$('impList').onclick=e=>{
+  const r=e.target.closest('[data-impk]');if(!r||r.classList.contains('dis'))return;
+  const k=r.dataset.impk;
+  if(impPicked.has(k))impPicked.delete(k);else impPicked.add(k);
+  drawImp();
+};
+$('impCancel').onclick=closeAll;
+$('impOk').onclick=async()=>{
+  const items=impItems().filter(it=>!it.dup&&impPicked.has(it.key));
+  if(!items.length)return;
+  const extra=importItems(impKind,items.map(it=>it.src),impSrcMeta);
+  await saveMeta();
+  closeAll();await render();
+  ({money:renderMoney,card:renderMethods,tpl:renderTemplates})[impKind]();
+  const more=[extra.cats&&`カテゴリ${extra.cats}件`,extra.methods&&`支払い方法${extra.methods}件`].filter(Boolean);
+  toast(`${items.length}件を取り込みました`+(more.length?`（${more.join('・')}も追加）`:''));
+};
+/* 取り込みの本体。足したカテゴリ・支払い方法の数を返す */
+function importItems(kind,list,srcMeta){
+  const extra={cats:0,methods:0};
+  const sm=srcMeta.methods||{};
+  const hasMoney=n=>moneyList().some(m=>m.name===n);
+  // カードを1枚足す（引落し口座が無ければ空に）
+  const addCard=c=>{
+    const o=clone(c);
+    if(o.payFrom&&!hasMoney(o.payFrom))o.payFrom='';
+    cardList().push(o);
+  };
+  if(kind==='money'){list.forEach(m=>moneyList().push(moneyOnly(m)));return extra}
+  if(kind==='card'){list.forEach(addCard);return extra}
+  // テンプレ：使っているカテゴリ・支払い方法を先にそろえる
+  const ensureMethod=name=>{
+    if(!name||usedMethodNames().has(name))return;
+    const mm=(sm.money||[]).find(m=>m.name===name), cc=(sm.card||[]).find(m=>m.name===name);
+    if(mm){moneyList().push(moneyOnly(mm));extra.methods++}
+    else if(cc){addCard(cc);extra.methods++}
+  };
+  const ensureCat=(t,name,sub)=>{
+    if(!name||name==='未分類')return;
+    const mine=meta.cats[t]=meta.cats[t]||[];
+    let c=mine.find(x=>x.name===name);
+    if(!c){
+      const sc=((srcMeta.cats||{})[t]||[]).find(x=>x.name===name);
+      if(!sc)return;                       // 取り込み元でも消えているカテゴリは足さない
+      const {noBudget,...rest}=clone(sc);  // 予算に含めない設定はこの家計簿で決める
+      c={...rest,subs:[]};mine.push(c);extra.cats++;
+    }
+    if(sub){c.subs=c.subs||[];if(!c.subs.includes(sub))c.subs.push(sub)}
+  };
+  const base=Date.now();
+  list.forEach((t,i)=>{
+    const o=clone(t);o.id=base+i;
+    ensureMethod(o.method);ensureMethod(o.chargeTo);
+    (o.items||[]).forEach(it=>ensureCat(o.type||'expense',it.category,it.sub));
+    tplList().push(o);
+  });
+  return extra;
+}
 
 /* 家計簿の名前を入れてもらう（入力欄は専用のシートに置く） */
 function askKbName(def,isNew,onOk){
