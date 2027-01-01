@@ -1200,7 +1200,7 @@
 
 <script>
 /* ============ 定数 ============ */
-const APP_VERSION='v11.6';
+const APP_VERSION='v11.8';
 /* バージョン履歴（新しい順）。改修のたびに先頭へ1行足す */
 /* バージョン履歴
    整数版（実際に導入した版）を見出しに、その版に入った小数版を items に並べる。
@@ -1209,6 +1209,8 @@ const APP_VERSION='v11.6';
    「導入するのでバージョンアップして」と言われたら、新しい整数版に切り替える。 */
 const CHANGELOG=[
   {ver:'v12', released:'', items:[
+    ['v11.8','バックアップの案内で、件数が変わらない編集（金額の修正や経費の状態変更など）も書き出し対象にするように'],
+    ['v11.7','店名・品名の候補を、支出と収入で分けて出すように'],
     ['v11.6','お金の置き場所・カード・テンプレを、他の家計簿から取り込めるように'],
     ['v11.5','同じ配信元に置いた他のアプリ（筋トレ）のキャッシュを消さないように'],
     ['v11.4','統合したあと、そのまま共有フォルダへ保存できるように'],
@@ -1403,21 +1405,25 @@ let cur=new Date(), type='expense', editId=null, lines=[];
 let mgType='expense', csEdit=null, csIcon='📦', csColor='#9AA3AC', csSubs=[];
 const openCats=new Set();
 let calSelDay=null;                  // カレンダーで選択中の日（YYYY-MM-DD）
-let storeIndex=[], nameIndex=[], placeIndex=[];    // 過去入力の候補（placeIndexは区間の地点名）
+let storeIndex={expense:[],income:[]}, nameIndex=[], placeIndex=[];    // 過去入力の候補（placeIndexは区間の地点名）
+/* storeIndex は支出（店名）と収入（内容）で別々に持つ。収入の「立替分（○○さん）」が店名の候補に混ざらないように */
 /* nameIndex の要素：{name, count, amount, qty, category, sub, taxIn, rate, store}
    amount等は「最も新しい記録」の値（直近の金額を使うため） */
 function buildSuggestIndex(){
-  const sc={}, nc={};
+  const sc={expense:{},income:{}}, nc={};
   const rows=[];
   for(const y of Object.keys(cache)){
     (cache[y].entries||[]).forEach(e=>rows.push(e));
   }
   rows.sort((a,b)=>a.date<b.date?-1:a.date>b.date?1:a.id-b.id); // 古い→新しい
   rows.forEach(e=>{
-    if(e.store)sc[e.store]=(sc[e.store]||0)+1;
+    const st=sc[e.type==='income'?'income':'expense'];
+    if(e.store)st[e.store]=(st[e.store]||0)+1;
     (e.items||[]).forEach(i=>{
       if(!i.name)return;
-      const cur=nc[i.name]||{name:i.name,count:0,byStore:{}};
+      // 品名も支出と収入で別々に数える（同じ名前でも、片方の候補がもう片方に消されないように）
+      const key=e.type+'|'+i.name;
+      const cur=nc[key]||{name:i.name,count:0,byStore:{}};
       cur.count++;
       const info={amount:i.amount,qty:i.qty||1,category:i.category,sub:i.sub||'',
         taxIn:i.taxIn!==false,rate:i.rate||defaultRate(),store:e.store||'',type:e.type};
@@ -1428,7 +1434,7 @@ function buildSuggestIndex(){
         const prev=cur.byStore[e.store];
         cur.byStore[e.store]={...info,count:(prev?prev.count:0)+1};
       }
-      nc[i.name]=cur;
+      nc[key]=cur;
     });
   });
   // 区間の地点名（出発・到着を区別せず1つの候補群にする）
@@ -1438,7 +1444,8 @@ function buildSuggestIndex(){
     if(e.to)pc[e.to]=(pc[e.to]||0)+1;
   });
   placeIndex=Object.entries(pc).sort((a,b)=>b[1]-a[1]).map(([v])=>v);
-  storeIndex=Object.entries(sc).sort((a,b)=>b[1]-a[1]).map(([v])=>v);
+  const byCount=o=>Object.entries(o).sort((a,b)=>b[1]-a[1]).map(([v])=>v);
+  storeIndex={expense:byCount(sc.expense),income:byCount(sc.income)};
   nameIndex=Object.values(nc).sort((a,b)=>b.count-a.count);
 }
 const norm=s=>String(s||'').toLowerCase();
@@ -2425,6 +2432,7 @@ $('typeSeg').onclick=e=>{
   syncTplButtons();
   if(type==='income'){entryExpense=false;syncExpToggle()}
   $('expToggleWrap').style.display=type==='expense'?'':'none';
+  $('storeSuggest').hidden=true;     // 支出と収入で候補が違うので、出ていた候補は閉じる
   drawLines();
 };
 function fillMethodSelect(sel){
@@ -2516,7 +2524,7 @@ function openSheet(e,presetDate){
 }
 /* ---- 店名サジェスト ---- */
 function showStoreSuggest(){
-  const q=$('fStore').value, list=matchSuggest(storeIndex,q,'');
+  const q=$('fStore').value, list=matchSuggest(storeIndex[type==='income'?'income':'expense'],q,'');
   const box=$('storeSuggest');
   if(!list.length){box.hidden=true;return}
   box.innerHTML=list.map(v=>`<button type="button" data-store="${esc(v)}">${hilite(v,q)}</button>`).join('');
@@ -4402,12 +4410,33 @@ async function countByYear(){
   for(const y of meta.years){const d=await year(y);o[y]=(d.entries||[]).length}
   return o;
 }
-/* 前回バックアップ以降に増減があった年（＝書き出しが必要な年） */
+/* ---- 書き出しが必要な年の判定（v11.8〜） ----
+   件数の増減だけでなく、前回その年を書き出した後の「変更」も見る。
+   ・記録：upd（最後に変わった時刻）が書き出し時刻より後のもの
+   ・予算：bupd（月ごとに変わった時刻）が書き出し時刻より後
+   ・受け取り（統合・上書き）で中身が変わった年：bkDirty に印を付けておく
+   ・設定（カテゴリ・お金など）は全ファイルに入るので、変わっていれば今年を書き出す
+   年ごとの書き出し時刻は lastBackupAtYear に持つ。無い年（v11.7 以前に書き出した年）は
+   最後のバックアップ日時で代用する。 */
+const lastBackupMs=()=>meta.lastBackupAt?Date.parse(meta.lastBackupAt)||0:0;
+async function yearBackupState(y){
+  const d=await year(y);
+  const at=(meta.lastBackupAtYear||{})[y];
+  const base=at!==undefined?at:lastBackupMs();
+  const prev=(meta.lastBackupCounts||{})[y]||0, cnt=(d.entries||[]).length;
+  const edited=(d.entries||[]).filter(e=>(e.upd||0)>base).length;
+  const n=Math.max(Math.abs(cnt-prev),edited);          // 未保存の記録の件数（増えた・変わった）
+  const bud=Object.values(d.bupd||{}).some(t=>t>base);
+  const dirty=!!(meta.bkDirty||{})[y];
+  return {n,need:n>0||bud||dirty};
+}
+const settingsChangedSinceBackup=()=>Object.values(meta.supd||{}).some(t=>t>lastBackupMs());
 async function yearsNeedBackup(){
-  const now=await countByYear(), prev=meta.lastBackupCounts||{};
-  const ys=Object.keys(now).filter(y=>(now[y]||0)!==(prev[y]||0)).map(Number);
-  if(!ys.length){                       // 差分がなければ今年を対象に
-    const ty=new Date().getFullYear();
+  const ys=[];
+  for(const y of meta.years)if((await yearBackupState(y)).need)ys.push(+y);
+  const ty=new Date().getFullYear();
+  if(settingsChangedSinceBackup()&&!ys.includes(ty))ys.push(ty);
+  if(!ys.length){                       // 変更がなければ今年を対象に
     return meta.years.includes(ty)?[ty]:[...meta.years].slice(-1);
   }
   return ys.sort();
@@ -4418,7 +4447,11 @@ async function afterBackup(msg,doneYears){
   const counts=await countByYear();
   meta.lastBackupCounts=meta.lastBackupCounts||{};
   // 書き出した年だけ、その時点の件数を記録する
-  (doneYears||Object.keys(counts).map(Number)).forEach(y=>{meta.lastBackupCounts[y]=counts[y]||0});
+  // 書き出した年は、書き出した時刻も残し、受け取りで付けた印を消す
+  meta.lastBackupAtYear=meta.lastBackupAtYear||{};meta.bkDirty=meta.bkDirty||{};
+  const at=Date.now();
+  (doneYears||Object.keys(counts).map(Number)).forEach(y=>{
+    meta.lastBackupCounts[y]=counts[y]||0;meta.lastBackupAtYear[y]=at;delete meta.bkDirty[y]});
   await saveMeta();
   renderYears();          // 「最後のバックアップ」の表示をその場で更新する
   await updateBackupBar();
@@ -4430,9 +4463,9 @@ async function updateBackupBar(){
   const total=await countAllEntries();
   if(!total){bar.hidden=true;return}               // 記録がなければ出さない
   const last=meta.lastBackupAt?new Date(meta.lastBackupAt):null;
-  // 年ごとの差分を足して未保存件数を出す（年をまたいでも取りこぼさない）
-  const now=await countByYear(), prev=meta.lastBackupCounts||{};
-  const unsaved=Object.keys(now).reduce((s,y)=>s+Math.max(0,(now[y]||0)-(prev[y]||0)),0);
+  // 年ごとに、増えた・変わった記録を足して未保存件数を出す（年をまたいでも取りこぼさない）
+  let unsaved=0;
+  for(const y of meta.years)unsaved+=(await yearBackupState(y)).n;
   let show=false, text='';
   if(!last){
     if(total>=5){show=true;text=`まだバックアップしていません。${total}件の記録が未保存です。`}
@@ -4803,13 +4836,20 @@ $('kbRecvOk').onclick=async()=>{
       open($('kbRecvSheet'));return}
     const L=await readBook(tid);
     const meta={...R.meta};
-    ['lastBackupAt','lastBackupCount','lastBackupCounts'].forEach(k=>{if(L.meta[k]!==undefined)meta[k]=L.meta[k]});
+    ['lastBackupAt','lastBackupCount','lastBackupCounts','lastBackupAtYear'].forEach(k=>{if(L.meta[k]!==undefined)meta[k]=L.meta[k]});
+    // 中身が入れ替わった年は、次のバックアップで書き出す
+    meta.bkDirty={...(L.meta.bkDirty||{})};Object.keys(R.data).forEach(y=>meta.bkDirty[y]=true);
     await writeBook(tid,{meta,data:R.data});
     tb.share=share;recv=null;
     await switchBook(tid);toast(`「${tb.name}」を上書きしました`);return;
   }
   const L=await readBook(tid);
   const {book,stats}=mergeBooks(L,R);
+  // 統合で中身が変わった年は、次のバックアップで書き出す
+  const ysig=d=>JSON.stringify(d?[[...(d.entries||[])].sort((a,b)=>String(a.id)<String(b.id)?-1:1),d.budgets||{},d.catBudgets||{}]:null);
+  book.meta.bkDirty=book.meta.bkDirty||{};
+  for(const y of new Set([...Object.keys(L.data),...Object.keys(book.data)]))
+    if(book.data[y]&&ysig(L.data[y])!==ysig(book.data[y]))book.meta.bkDirty[y]=true;
   await writeBook(tid,book);
   tb.share=share;recv=null;
   await switchBook(tid);
